@@ -1,17 +1,25 @@
 # Copies every live forever letter from openwhen.cards into the `letters`
-# branch, as one fresh commit each run: a letter taken down there leaves no
-# history here. Source of truth: openwhen docs/FOREVER.md.
+# branch, as one fresh commit each run, so a letter taken down there leaves
+# the branch too. It refuses to drop more than half the letters at once: an
+# empty or broken export must never wipe the backups. Run it by hand with
+# `force` to accept a real drop. Source of truth: openwhen docs/FOREVER.md.
 name: sync
 on:
   schedule:
     - cron: '*/30 * * * *'
   workflow_dispatch:
+    inputs:
+      force:
+        description: Accept a drop of more than half the letters
+        type: boolean
+        default: false
 permissions:
   contents: write
 concurrency: sync
 jobs:
   sync:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Pull the letters
         run: |
@@ -29,6 +37,11 @@ jobs:
             [ -z "$after" ] && break
           done
           count=$(ls out/l | wc -l | tr -d ' ')
+          prev=$(curl -fsS "https://raw.githubusercontent.com/${{ github.repository }}/letters/synced.json" | jq -r '.letters' || echo 0)
+          if [ "$prev" -gt 0 ] && [ $((count * 2)) -lt "$prev" ] && [ "${{ inputs.force }}" != "true" ]; then
+            echo "::error::The export has $count letters, down from $prev. Not replacing the backups; run with force if that drop is real."
+            exit 1
+          fi
           printf '{"syncedAt":"%s","letters":%s}\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$count" > out/synced.json
       - name: Replace the letters branch
         run: |
