@@ -1,0 +1,42 @@
+# Copies every live forever letter from openwhen.cards into the `letters`
+# branch, as one fresh commit each run: a letter taken down there leaves no
+# history here. Source of truth: openwhen docs/FOREVER.md.
+name: sync
+on:
+  schedule:
+    - cron: '*/30 * * * *'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency: sync
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Pull the letters
+        run: |
+          set -euo pipefail
+          mkdir -p out/l
+          after=""
+          while :; do
+            page=$(curl -fsS --retry 3 "https://www.openwhen.cards/api/forever/export?after=${after}")
+            echo "$page" | jq -c '.files[]' | while read -r f; do
+              id=$(echo "$f" | jq -r .id)
+              [[ "$id" =~ ^[A-Za-z0-9_-]{22}$ ]] || { echo "bad id $id"; exit 1; }
+              echo "$f" | jq -r .file > "out/l/$id"
+            done
+            after=$(echo "$page" | jq -r '.next // empty')
+            [ -z "$after" ] && break
+          done
+          count=$(ls out/l | wc -l | tr -d ' ')
+          printf '{"syncedAt":"%s","letters":%s}\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$count" > out/synced.json
+      - name: Replace the letters branch
+        run: |
+          set -euo pipefail
+          cd out
+          git init -q -b letters
+          git config user.name "openwhen-forever"
+          git config user.email "forever@openwhen.cards"
+          git add -A
+          git commit -qm "Letters as of $(jq -r .syncedAt synced.json)"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" letters
